@@ -74,22 +74,31 @@ Pinepods:
 ### Archiving trimmed feeds
 
 Some publishers cut old episodes out of the public RSS feed while the audio
-files stay online (e.g. *Bad Blood: The Final Chapter* — feed has 3 episodes,
-the show has 33). Listen Notes keeps every episode it ever indexed, and its
-API's `audio` links redirect to the original files.
-`pinepods/listennotes_archive.py` pulls the full list, downloads each episode,
-tags it (title/album/artist/date/track) and writes it to a per-podcast folder
-under `/mnt/media/podcasts-local`, which Pinepods reads as a local podcast.
+files stay online (e.g. *Bad Blood: The Final Chapter* — the live feed has 3
+items, the show has 7 episodes). `pinepods/listennotes_archive.py` takes an
+old episode list, downloads each episode, tags it
+(title/album/artist/date/track) and writes it to a per-podcast folder under
+`/mnt/media/podcasts-local`, which Pinepods reads as a local podcast.
 
-Needs a Listen Notes API key (free tier is enough for a few podcasts) in
-`LISTEN_API_KEY`, never committed. Run on nat-server as the `1000` user so files
-land with the right owner; it skips finished episodes, so re-running resumes.
+Two sources for the old list:
+
+- **A Wayback Machine copy of the feed** (`--rss`) — no account needed. List
+  captures with
+  `curl -s "http://web.archive.org/cdx/search/cdx?url=<feed url>&filter=statuscode:200&collapse=digest&fl=timestamp,length"`
+  and save one with `curl -o feed.xml "https://web.archive.org/web/<timestamp>id_/<feed url>"`.
+- **The Listen Notes API** (`--search` / `--id`) — needs a `LISTEN_API_KEY`,
+  which Listen Notes only grants after an application.
+
+Old feeds often route audio through tracking redirects (`chtbl.com`, podtrac,
+...) — Chartable is gone, so the script strips those prefixes and downloads
+from the real host. `--match` filters by title to skip trailers, promos for
+other shows, etc. Run on nat-server as the `1000` user so files land with the
+right owner; it skips finished episodes, so re-running resumes.
 
 ```bash
-export LISTEN_API_KEY='...'
-uv run services/audio/pinepods/listennotes_archive.py --search "bad blood final chapter"
-uv run services/audio/pinepods/listennotes_archive.py --id <id> --dry-run
-uv run services/audio/pinepods/listennotes_archive.py --id <id> --out /mnt/media/podcasts-local
+curl -o /tmp/badblood.xml "https://web.archive.org/web/20230528104909id_/https://feeds.megaphone.fm/badblood"
+uv run services/audio/pinepods/listennotes_archive.py --rss /tmp/badblood.xml --match '^Episode \d+:' --dry-run
+uv run services/audio/pinepods/listennotes_archive.py --rss /tmp/badblood.xml --match '^Episode \d+:' --out /mnt/media/podcasts-local
 ```
 
 Then add it in Pinepods as a local podcast pointing at its folder, and use the
