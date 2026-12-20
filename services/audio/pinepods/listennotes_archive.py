@@ -20,8 +20,11 @@ Writes one folder per podcast:
         ...
 
 Each file gets title / album / artist / date / track tags so Pinepods (which
-reads metadata from tags) shows them in the right order. Re-running skips
-files that are already complete, so it is safe to resume.
+reads metadata from tags) shows them in the right order, plus the episode
+description (ID3 COMM + TDES, converted from HTML to plain text) and the
+podcast cover as embedded art. Re-running skips files that are already
+complete, so it is safe to resume; add --retag to rewrite the tags on files
+already downloaded without fetching them again.
 
 Tracking-redirect prefixes in enclosure URLs (chtbl.com, podtrac, pdst.fm,
 ...) are stripped, since some of those services no longer exist.
@@ -37,6 +40,7 @@ Usage:
 
 import argparse
 import gzip
+import html
 import json
 import os
 import re
@@ -50,6 +54,10 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import mutagen
+from mutagen.id3 import (APIC, COMM, ID3, PCST, TALB, TCON, TDES, TDRC, TIT2, TPE1,
+                         TRCK, ID3NoHeaderError)
+from mutagen.mp3 import MP3
+from mutagen.mp4 import MP4, MP4Cover
 
 API = "https://listen-api.listennotes.com/api/v2"
 UA = "podcast-archiver/1.0"
@@ -178,20 +186,76 @@ def download(url: str, stem: str) -> Path:
     return dest
 
 
-def tag(path: Path, *, title: str, album: str, artist: str, date: str, track: int, total: int):
-    audio = mutagen.File(path, easy=True)
+def html_to_text(s: str) -> str:
+    """Feed descriptions are HTML; tags want plain text."""
+    s = re.sub(r"(?i)<br\s*/?>|</p>|</li>|</div>", "\n", s)
+    s = re.sub(r"(?i)<li[^>]*>", "• ", s)
+    s = html.unescape(re.sub(r"<[^>]+>", "", s))
+    s = re.sub(r"[ \t]+", " ", s)
+    return re.sub(r"\n\s*\n+", "\n\n", s).strip()
+
+
+def image_mime(data: bytes) -> str:
+    return "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+
+
+def tag(path: Path, *, title: str, album: str, artist: str, date: str, track: int,
+        total: int, description: str = "", cover: bytes | None = None):
+    """Write title/album/artist/date/track/genre, plus description and embedded
+    cover art. Replaces existing values, so it is safe to run repeatedly."""
+    desc = html_to_text(description)
+    audio = mutagen.File(path)
     if audio is None:
         print(f"    ! unrecognised audio format, left untagged: {path.name}")
         return
-    if audio.tags is None:
-        audio.add_tags()
-    audio["title"] = title
-    audio["album"] = album
-    audio["artist"] = artist
-    audio["date"] = date
-    audio["tracknumber"] = f"{track}/{total}"
-    audio["genre"] = "Podcast"
-    audio.save()
+
+    if isinstance(audio, MP3):
+        try:
+            t = ID3(path)
+        except ID3NoHeaderError:
+            t = ID3()
+        t.add(TIT2(encoding=3, text=title))
+        t.add(TALB(encoding=3, text=album))
+        t.add(TPE1(encoding=3, text=artist))
+        t.add(TDRC(encoding=3, text=date))
+        t.add(TRCK(encoding=3, text=f"{track}/{total}"))
+        t.add(TCON(encoding=3, text="Podcast"))
+        t.add(PCST(value=1))  # iTunes "this is a podcast episode" flag
+        if desc:
+            t.delall("COMM")
+            t.add(COMM(encoding=3, lang="eng", desc="", text=desc))
+            t.add(TDES(encoding=3, text=desc))
+        if cover:
+            t.delall("APIC")
+            t.add(APIC(encoding=3, mime=image_mime(cover), type=3, desc="Cover", data=cover))
+        t.save(path)
+
+    elif isinstance(audio, MP4):
+        audio["\xa9nam"] = [title]
+        audio["\xa9alb"] = [album]
+        audio["\xa9ART"] = [artist]
+        audio["\xa9day"] = [date]
+        audio["trkn"] = [(track, total)]
+        audio["\xa9gen"] = ["Podcast"]
+        if desc:
+            audio["desc"] = [desc]
+            audio["\xa9cmt"] = [desc]
+        if cover:
+            fmt = MP4Cover.FORMAT_PNG if image_mime(cover) == "image/png" else MP4Cover.FORMAT_JPEG
+            audio["covr"] = [MP4Cover(cover, imageformat=fmt)]
+        audio.save()
+
+    else:  # ogg/opus etc.: basic text tags only
+        audio = mutagen.File(path, easy=True)
+        if audio.tags is None:
+            audio.add_tags()
+        audio["title"] = title
+        audio["album"] = album
+        audio["artist"] = artist
+        audio["date"] = date
+        audio["tracknumber"] = f"{track}/{total}"
+        audio["genre"] = "Podcast"
+        audio.save()
 
 
 def main() -> int:
@@ -204,6 +268,8 @@ def main() -> int:
                     help="only keep episodes whose title matches (case-insensitive)")
     ap.add_argument("--out", type=Path, default=Path("."), help="library root (default: cwd)")
     ap.add_argument("--dry-run", action="store_true", help="list episodes, download nothing")
+    ap.add_argument("--retag", action="store_true",
+                    help="rewrite tags (incl. cover + description) on files already downloaded")
     args = ap.parse_args()
 
     if args.rss:
@@ -243,23 +309,31 @@ def main() -> int:
                 cover.write_bytes(resp.read())
         except Exception as e:
             print(f"  ! cover download failed ({e}), continuing without it")
+    cover_bytes = cover.read_bytes() if cover.exists() else None
 
     failed = []
     for i, ep in enumerate(episodes, 1):
         date = datetime.fromtimestamp(ep["pub_date_ms"] / 1000, timezone.utc).date().isoformat()
         stem = str(folder / f"{i:03d} - {date} - {safe_name(ep['title'])}")
-        existing = [p for p in folder.glob(f"{i:03d} - *") if not p.name.endswith(".part")]
-        if existing:
-            print(f"  {i:03d} already present, skipping")
-            continue
-        print(f"  {i:03d} {ep['title']}")
+        tags = dict(title=ep["title"], album=album, artist=artist, date=date, track=i,
+                    total=total, description=ep.get("description", ""), cover=cover_bytes)
+        existing = [p for p in folder.glob(f"{i:03d} - *")
+                    if not p.name.endswith(".part") and p.name != "episodes.json"]
         try:
+            if existing:
+                if args.retag:
+                    print(f"  {i:03d} retagging {existing[0].name}")
+                    tag(existing[0], **tags)
+                else:
+                    print(f"  {i:03d} already present, skipping")
+                continue
+            print(f"  {i:03d} {ep['title']}")
             path = download(ep["audio"], stem)
-            tag(path, title=ep["title"], album=album, artist=artist,
-                date=date, track=i, total=total)
+            tag(path, **tags)
         except Exception as e:  # keep going; report at the end
             print(f"    ! failed: {e}")
             failed.append((i, ep["title"]))
+            continue
         time.sleep(1)
 
     if failed:
