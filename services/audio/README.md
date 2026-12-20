@@ -26,6 +26,7 @@ volume.
 | `/opt/appdata/pinepods/db`      | Pinepods Postgres sidecar data |
 | `/opt/appdata/pinepods/backups` | Pinepods backup exports |
 | `/mnt/media/podcasts`           | Downloaded episodes. `type: Directory` — pod fails to start if missing instead of kubelet fabricating an empty `root:root` dir |
+| `/mnt/media/podcasts-local`     | Archived podcasts whose public feed was trimmed (see below). Mounted read-only at `/opt/pinepods/local-media`, `type: Directory` |
 
 Note: Audiobookshelf does **not** attach to `media_download` — that network reference existed in the original Compose file but was never actually load-bearing (Audiobookshelf itself has no Prowlarr/qBittorrent integration), so it was dropped entirely in the k8s manifest.
 
@@ -51,8 +52,8 @@ sudo k3s kubectl get pods -n audio -o wide
 Pinepods:
 
 ```bash
-sudo mkdir -p /opt/appdata/pinepods/db /opt/appdata/pinepods/backups /mnt/media/podcasts
-sudo chown -R 1000:1000 /opt/appdata/pinepods /mnt/media/podcasts
+sudo mkdir -p /opt/appdata/pinepods/db /opt/appdata/pinepods/backups /mnt/media/podcasts /mnt/media/podcasts-local
+sudo chown -R 1000:1000 /opt/appdata/pinepods /mnt/media/podcasts /mnt/media/podcasts-local
 # ...create pinepods-db-credentials from above...
 sudo k3s kubectl apply -f services/audio/pinepods/manifest.yaml
 sudo k3s kubectl get pods -n audio -o wide
@@ -69,6 +70,31 @@ Pinepods:
 
 1. Open `http://nat-server.salmon-halfmoon.ts.net:8040` and create the admin account in the first-run screen.
 2. Clients (Pinepods' own Android/iOS apps, or any gpodder-sync client) connect to the same URL.
+
+### Archiving trimmed feeds
+
+Some publishers cut old episodes out of the public RSS feed while the audio
+files stay online (e.g. *Bad Blood: The Final Chapter* — feed has 3 episodes,
+the show has 33). Listen Notes keeps every episode it ever indexed, and its
+API's `audio` links redirect to the original files.
+`pinepods/listennotes_archive.py` pulls the full list, downloads each episode,
+tags it (title/album/artist/date/track) and writes it to a per-podcast folder
+under `/mnt/media/podcasts-local`, which Pinepods reads as a local podcast.
+
+Needs a Listen Notes API key (free tier is enough for a few podcasts) in
+`LISTEN_API_KEY`, never committed. Run on nat-server as the `1000` user so files
+land with the right owner; it skips finished episodes, so re-running resumes.
+
+```bash
+export LISTEN_API_KEY='...'
+uv run services/audio/pinepods/listennotes_archive.py --search "bad blood final chapter"
+uv run services/audio/pinepods/listennotes_archive.py --id <id> --dry-run
+uv run services/audio/pinepods/listennotes_archive.py --id <id> --out /mnt/media/podcasts-local
+```
+
+Then add it in Pinepods as a local podcast pointing at its folder, and use the
+rescan option when new files are added. Download only for personal listening;
+don't re-share archived episodes.
 
 ## Client apps
 
