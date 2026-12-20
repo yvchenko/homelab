@@ -273,14 +273,6 @@ Server:
   practice this turned out fine without it — the sysctl was only ever
   affecting Prowlarr's own bridge-network namespace under Compose, which
   doesn't exist anymore now that it's on the real host network.
-- **The custom Prowlarr indexer definition (`audiobookbay.yml`, see
-  `audiobooks/README.md`) is a `hostPath` file mount pointing at a path
-  inside the git checkout itself, not `/opt/appdata/`.** If gwserver's repo
-  checkout is stale (behind a `git pull`) when Prowlarr's pod is
-  (re)scheduled there, the pod fails outright — `hostPath type check
-  failed: ... is not a file` — rather than silently starting without the
-  custom indexer. Make sure both nodes' checkouts are current before
-  touching this manifest.
 - **DHT cannot be tunneled through SOCKS5** — libtorrent doesn't support
   it; qBittorrent's "disable connections not supported by proxies" just
   turns DHT off rather than routing it. DHT is disabled on nat-server by

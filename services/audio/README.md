@@ -1,0 +1,100 @@
+# audio
+
+Self-hosted audiobook library with client-side caching for offline listening,
+plus a podcast manager.
+
+## Stack
+
+| Service        | Image                                   | Notes                                       |
+| -------------- | ---------------------------------------- | -------------------------------------------- |
+| audiobookshelf | `ghcr.io/advplyr/audiobookshelf:latest`  | Single instance, nat-server only (`disk: nat-media`) |
+| pinepods       | `madeofpendletonwool/pinepods:latest` + `postgres:18-alpine` + `valkey/valkey:8-alpine` sidecars | Podcasts. Single instance, nat-server only (`disk: nat-media`) |
+
+Both run as k8s Deployments in the `audio` namespace. `hostPort: 13378` (Audiobookshelf) and `hostPort: 8040` (Pinepods) expose the WebUIs directly on the node's Tailscale IP — no ingress/reverse-proxy involved.
+
+Pinepods' Postgres and Valkey are sidecars in the same pod, both bound to
+localhost only (same pattern as Nextcloud in `media-sync/`), so the app
+reaches them at `127.0.0.1`. Valkey is a pure cache with persistence off — no
+volume.
+
+## Paths
+
+| Path                          | Purpose                            |
+| ----------------------------- | ----------------------------------- |
+| `/opt/appdata/audiobookshelf` | Config + metadata (runtime state), mounted via `hostPath` |
+| `/mnt/media/audiobooks`       | Library root, mounted via `hostPath` |
+| `/opt/appdata/pinepods/db`      | Pinepods Postgres sidecar data |
+| `/opt/appdata/pinepods/backups` | Pinepods backup exports |
+| `/mnt/media/podcasts`           | Downloaded episodes. `type: Directory` — pod fails to start if missing instead of kubelet fabricating an empty `root:root` dir |
+
+Note: Audiobookshelf does **not** attach to `media_download` — that network reference existed in the original Compose file but was never actually load-bearing (Audiobookshelf itself has no Prowlarr/qBittorrent integration), so it was dropped entirely in the k8s manifest.
+
+## Secrets
+
+```bash
+sudo k3s kubectl create secret generic pinepods-db-credentials \
+  --namespace audio \
+  --from-literal=POSTGRES_PASSWORD='...'
+```
+
+Read by both the Postgres sidecar (`POSTGRES_PASSWORD`) and the app (mapped to `DB_PASSWORD`), so there's only one value to keep in sync.
+
+## First run
+
+```bash
+chown -R 1000:1000 /opt/appdata/audiobookshelf /mnt/media/audiobooks
+sudo k3s kubectl create namespace audio
+sudo k3s kubectl apply -f services/audio/audiobookshelf/manifest.yaml
+sudo k3s kubectl get pods -n audio -o wide
+```
+
+Pinepods:
+
+```bash
+sudo mkdir -p /opt/appdata/pinepods/db /opt/appdata/pinepods/backups /mnt/media/podcasts
+sudo chown -R 1000:1000 /opt/appdata/pinepods /mnt/media/podcasts
+# ...create pinepods-db-credentials from above...
+sudo k3s kubectl apply -f services/audio/pinepods/manifest.yaml
+sudo k3s kubectl get pods -n audio -o wide
+```
+
+## Post-startup
+
+Audiobookshelf:
+
+1. Create an admin account on first login.
+2. Add a library, pointing it to `/audiobooks`.
+
+Pinepods:
+
+1. Open `http://nat-server.salmon-halfmoon.ts.net:8040` and create the admin account in the first-run screen.
+2. Clients (Pinepods' own Android/iOS apps, or any gpodder-sync client) connect to the same URL.
+
+## Client apps
+
+| Platform | Recommended app               |
+| -------- | ----------------------------- |
+| Android  | Audiobookshelf (official app) |
+| iOS      | ShelfPlayer                   |
+
+### Connecting
+
+1. Install the client app for your platform.
+2. Add a new server.
+3. Enter the server URL:
+
+   ```
+   http://nat-server.salmon-halfmoon.ts.net:13378
+   ```
+4. Log in with your Audiobookshelf username and password.
+5. Download books for offline playback if desired. Listening progress, bookmarks, and playback position will sync automatically across devices whenever they reconnect to the server.
+
+## Acquisition
+
+Prowlarr (`media-download/`) handles indexer search; qBittorrent handles the grab. Both run as their own k8s workloads (DaemonSets in the `media-download` namespace) — no dependency ordering needed at the manifest level for this service, since Audiobookshelf itself doesn't talk to either directly.
+
+* **qBittorrent category** — tag audiobook downloads (manual or automated) with a dedicated `audiobooks` category in qBittorrent, save path pointed at `/mnt/media/audiobooks` staging. Keeps them out of the general/arr-stack download flow and easy to filter, same reasoning as the readable-media categories on kostyan-server.
+
+## Known gotchas
+
+* Single-node reads local storage only — no remote/cross-node library serving, same limitation as Jellyfin.

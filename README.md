@@ -53,11 +53,12 @@ separate download queues, no shared data between nodes.
 |---------|-------------------------------------------------------|
 | ESPHome | http://kostyan-server.salmon-halfmoon.ts.net:6052   |
 
-### audiobooks
+### audio
 
 | Service        | nat-server                                     |
 |----------------|------------------------------------------------|
 | Audiobookshelf | http://nat-server.salmon-halfmoon.ts.net:13378 |
+| Pinepods       | http://nat-server.salmon-halfmoon.ts.net:8040  |
 
 nat-server's `media-download` has no local Dante instance — its qBittorrent
 proxies peer traffic through kostyan-server's Dante over Tailscale instead.
@@ -74,11 +75,11 @@ services/
   reading-library/   # kavita, suwayomi — depends on media-download's network
   sandbox/           # librechat, rclone
   smart-home/        # esphome
-  audiobooks/        # audiobookshelf
+  audio/             # audiobookshelf, pinepods
 ```
 
 `media-download` is the one cluster with a dependent: `video`,
-`reading-library` and `audiobooks` attach to its `media_download` network (Jellyfin
+`reading-library` and `audio` attach to its `media_download` network (Jellyfin
 doesn't currently need to, but Suwayomi does — for FlareSolverr). Bring
 `media-download` up before either of those clusters. `sandbox` and
 `smart-home` have no shared dependencies and can start in any order.

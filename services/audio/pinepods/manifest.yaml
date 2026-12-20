@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pinepods
+  namespace: audio
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pinepods
+  template:
+    metadata:
+      labels:
+        app: pinepods
+    spec:
+      nodeSelector:
+        disk: nat-media
+      containers:
+      - name: pinepods
+        image: madeofpendletonwool/pinepods:latest
+        env:
+        - name: SEARCH_API_URL
+          value: https://search.pinepods.online/api/search
+        - name: PEOPLE_API_URL
+          value: https://people.pinepods.online
+        - name: HOSTNAME
+          value: http://nat-server.salmon-halfmoon.ts.net:8040
+        - name: DB_TYPE
+          value: postgresql
+        - name: DB_HOST
+          value: 127.0.0.1
+        - name: DB_PORT
+          value: "5432"
+        - name: DB_USER
+          value: postgres
+        - name: DB_NAME
+          value: pinepods_database
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: pinepods-db-credentials
+              key: POSTGRES_PASSWORD
+        - name: VALKEY_HOST
+          value: 127.0.0.1
+        - name: VALKEY_PORT
+          value: "6379"
+        - name: DEBUG_MODE
+          value: "false"
+        - name: PUID
+          value: "1000"
+        - name: PGID
+          value: "1000"
+        - name: TZ
+          value: Europe/Madrid
+        - name: DEFAULT_LANGUAGE
+          value: en
+        ports:
+        - containerPort: 8040
+          hostPort: 8040
+        volumeMounts:
+        - name: downloads
+          mountPath: /opt/pinepods/downloads
+        - name: backups
+          mountPath: /opt/pinepods/backups
+      - name: postgres
+        image: postgres:18-alpine
+        args: ["-c", "listen_addresses=localhost"]
+        securityContext:
+          runAsUser: 1000
+          runAsGroup: 1000
+        env:
+        - name: POSTGRES_USER
+          value: postgres
+        - name: POSTGRES_DB
+          value: pinepods_database
+        - name: PGDATA
+          value: /var/lib/postgresql/data/pgdata
+        envFrom:
+        - secretRef:
+            name: pinepods-db-credentials
+        volumeMounts:
+        - name: db
+          mountPath: /var/lib/postgresql/data
+      - name: valkey
+        image: valkey/valkey:8-alpine
+        args: ["--bind", "127.0.0.1", "--save", "", "--appendonly", "no"]
+      volumes:
+      - name: downloads
+        hostPath:
+          path: /mnt/media/podcasts
+          type: Directory
+      - name: backups
+        hostPath:
+          path: /opt/appdata/pinepods/backups
+      - name: db
+        hostPath:
+          path: /opt/appdata/pinepods/db
+  strategy:
+    type: Recreate

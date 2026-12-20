@@ -136,17 +136,10 @@ spec:
         volumeMounts:
         - name: config
           mountPath: /config
-        - name: custom-indexer
-          mountPath: /config/Definitions/Custom/audiobookbay.yml
-          readOnly: true
       volumes:
       - name: config
         hostPath:
           path: /opt/appdata/prowlarr
-      - name: custom-indexer
-        hostPath:
-          path: /home/nat/homelab/services/audiobooks/prowlarr-custom/audiobookbay.yml
-          type: File
   updateStrategy:
     type: RollingUpdate
 ---
