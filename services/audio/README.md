@@ -26,7 +26,7 @@ volume.
 | `/opt/appdata/pinepods/db`      | Pinepods Postgres sidecar data |
 | `/opt/appdata/pinepods/backups` | Pinepods backup exports |
 | `/mnt/media/podcasts`           | Downloaded episodes. `type: Directory` — pod fails to start if missing instead of kubelet fabricating an empty `root:root` dir |
-| `/mnt/media/podcasts-local`     | Archived podcasts whose public feed was trimmed (see below). Mounted read-only at `/opt/pinepods/local-media`, `type: Directory` |
+| `/mnt/media/podcasts-local`     | Archived podcasts whose public feed was trimmed (see below). Mounted at `/opt/pinepods/local-media`, `type: Directory`. Must be writable: Pinepods stores local-podcast artwork (scanned and uploaded) in `_artwork/` inside it — read-only silently leaves every local podcast without a cover |
 
 Note: Audiobookshelf does **not** attach to `media_download` — that network reference existed in the original Compose file but was never actually load-bearing (Audiobookshelf itself has no Prowlarr/qBittorrent integration), so it was dropped entirely in the k8s manifest.
 

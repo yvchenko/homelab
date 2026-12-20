@@ -64,7 +64,6 @@ spec:
           mountPath: /opt/pinepods/backups
         - name: local-media
           mountPath: /opt/pinepods/local-media
-          readOnly: true
       - name: postgres
         image: postgres:18-alpine
         args: ["-c", "listen_addresses=localhost"]
